@@ -357,7 +357,7 @@ def set_all_genres(on: bool):
         style_genre_btn(b, g)
     update_map()
 
-with ui.expansion("ジャンル色フィルター（タップでON/OFF）", icon="palette").classes(
+with ui.expansion("ジャンルで色分けが出来るよ", icon="palette").classes(
     "w-full bg-[#161d2b] border border-[#2c3a54] rounded-2xl text-xs text-slate-200"
 ).props("dense"):
     with ui.row().classes("w-full gap-1.5 pb-2"):
@@ -527,12 +527,12 @@ def open_pin_dialog():
     render_pin_list()
     pin_dialog.open()
 
-# --- 画面右下の案内キャラ＆吹き出し ---
+# --- 画面右下の案内キャラ＆吹き出し（ドラッグ移動対応） ---
 chara_lines = [
-    "気になるブース、★でピン止めしよ♪",
+    "気になるブースを★でピン止めしよ♪",
     "1Fと3F、上のタブで切り替えられるよ！",
-    "＋ボタンで拡大すると番号が出るよっ",
-    "ジャンル色フィルターで推しジャンル探そ♪",
+    "＋ボタンで拡大すると番号が出るよ",
+    "ジャンル色フィルターで押し作家探してみて",
 ]
 line_idx = {"i": 0}
 
@@ -540,13 +540,81 @@ def on_chara_tap():
     line_idx["i"] = (line_idx["i"] + 1) % len(chara_lines)
     chara_speech.set_text(chara_lines[line_idx["i"]])
 
-with ui.column().classes("fixed bottom-3 right-3 z-50 items-end gap-1 pointer-events-none"):
+with ui.column().props('id="chara-dock"').classes(
+    "fixed bottom-3 right-3 z-50 items-end gap-1 pointer-events-none"
+):
     chara_speech = ui.label(chara_lines[0]).classes(
         "bg-[#161d2b]/95 border border-[#00f5d4]/60 text-slate-100 text-xs "
         "px-3 py-1.5 rounded-2xl rounded-br-sm shadow-lg max-w-[180px]"
     )
-    chara_img = ui.image("chara.png").on("click", on_chara_tap).classes(
-        "w-24 h-24 object-contain chara-float pointer-events-auto drop-shadow-lg"
+    chara_img = ui.image("chara.png").props('id="chara-img"').on("click", on_chara_tap).classes(
+        "w-24 h-24 object-contain chara-float pointer-events-auto drop-shadow-lg touch-none select-none"
     )
+
+ui.add_body_html('''
+<script>
+(() => {
+  const initDrag = () => {
+    const dock = document.getElementById("chara-dock");
+    const img = document.getElementById("chara-img");
+    if (!dock || !img || img.dataset.dragBound) return;
+    img.dataset.dragBound = "1";
+
+    let dragging = false, moved = false, suppressClick = false;
+    let startX = 0, startY = 0, origLeft = 0, origTop = 0, dockW = 0, dockH = 0;
+
+    img.addEventListener("pointerdown", (e) => {
+      const rect = dock.getBoundingClientRect();
+      dragging = true;
+      moved = false;
+      startX = e.clientX;
+      startY = e.clientY;
+      origLeft = rect.left;
+      origTop = rect.top;
+      dockW = rect.width;
+      dockH = rect.height;
+      img.setPointerCapture(e.pointerId);
+    });
+
+    img.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (Math.hypot(dx, dy) > 8) moved = true;
+      if (!moved) return;
+
+      const x = Math.max(8, Math.min(window.innerWidth - dockW - 8, origLeft + dx));
+      const y = Math.max(8, Math.min(window.innerHeight - dockH - 8, origTop + dy));
+      dock.style.left = x + "px";
+      dock.style.top = y + "px";
+      dock.style.right = "auto";
+      dock.style.bottom = "auto";
+    });
+
+    const endDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      if (moved) {
+        suppressClick = true;
+        setTimeout(() => { suppressClick = false; }, 150);
+      }
+    };
+    img.addEventListener("pointerup", endDrag);
+    img.addEventListener("pointercancel", endDrag);
+
+    img.addEventListener("click", (e) => {
+      if (suppressClick) {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+      }
+    }, true);
+  };
+
+  setTimeout(initDrag, 300);
+  const obs = new MutationObserver(initDrag);
+  obs.observe(document.body, { childList: true, subtree: true });
+})();
+</script>
+''')
 
 ui.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8000)), reload=False, show=False)
