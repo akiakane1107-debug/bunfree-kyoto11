@@ -11,11 +11,11 @@ search_cache = {}
 pinned_ids = set()
 
 GENRE_COLORS = {
-    "小説":             "#00f5d4",  # ネオンシアン
-    "評論・研究":       "#ff2a85",  # ネオンマゼンタ
-    "ノンフィクション": "#fee440",  # ネオンイエロー
-    "詩歌":             "#9b5de5",  # ネオンパープル
-    "その他":           "#6c7a89",  # クールグレー
+    "小説":             "#00f5d4",
+    "評論・研究":       "#ff2a85",
+    "ノンフィクション": "#fee440",
+    "詩歌":             "#9b5de5",
+    "その他":           "#6c7a89",
 }
 EXTRA_PALETTE = ["#38bdf8", "#fb7185", "#4ade80", "#f97316", "#c084fc", "#2dd4bf"]
 
@@ -23,8 +23,7 @@ MAP_COLORS = {
     "canvas_bg":     "#0b0e14",
     "hall_fill":     "#131824",
     "hall_line":     "#00f5d4",
-    "aisle_text":    "rgba(0, 245, 212, 0.25)",
-    "aisle_zoom":    "rgba(0, 245, 212, 0.85)",
+    "aisle_text":    "rgba(0, 245, 212, 0.28)",
     "facility_fill": "#1b2333",
     "facility_line": "#3b4c6b",
     "facility_text": "#94a3b8",
@@ -145,14 +144,12 @@ def load_kyoto_booths(filepath="kyoto_raw.txt"):
 
 df = load_kyoto_booths()
 
-# 全ジャンルに色を割り当て
 all_genres = list(dict.fromkeys(df["main_genre"].dropna().tolist()))
 for idx, g in enumerate(all_genres):
     if g not in GENRE_COLORS:
         GENRE_COLORS[g] = EXTRA_PALETTE[idx % len(EXTRA_PALETTE)]
 
 active_genres = set(all_genres)
-zoom_state = {"level": 1.0}  # 1.0 / 1.8 / 2.6
 
 
 def fetch_booths_from_api(keyword):
@@ -180,17 +177,13 @@ def fetch_booths_from_api(keyword):
     return result_list
 
 
-# ③ SVG地図の生成（拡大倍率に応じたLOD表示付き）
-def create_svg_map(target_floor, zoom=1.0):
+# ③ SVG地図の生成（ズーム連動クラス .lod-aisle / .lod-booth を事前埋め込み）
+def create_svg_map(target_floor):
     venue = VENUE_MAPS[target_floor]
     floor_df = df[df["floor"] == target_floor].copy()
 
-    width_pct = int(zoom * 100)
-    show_aisle_detail = zoom >= 1.8
-    show_booth_num = zoom >= 2.4
-
     parts = [
-        f'<svg viewBox="0 0 100 136" style="width:{width_pct}%; height:auto; display:block; background:#0b0e14; border-radius:14px;" class="select-none">',
+        '<svg id="venue-svg" viewBox="0 0 100 136" style="width:100%; height:auto; display:block; background:#0b0e14;" class="select-none">',
         '<defs>',
         '  <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">',
         '    <feGaussianBlur stdDeviation="0.55" result="blur"/>',
@@ -201,15 +194,14 @@ def create_svg_map(target_floor, zoom=1.0):
         '<line x1="46.5" y1="5" x2="46.5" y2="100" stroke="#1e293b" stroke-width="0.4" stroke-dasharray="1.5,1.5"/>',
     ]
 
-    # 列ラベル（拡大すると通路番号がくっきり表示される）
-    aisle_color = MAP_COLORS["aisle_zoom"] if show_aisle_detail else MAP_COLORS["aisle_text"]
-    aisle_size = "2.6" if show_aisle_detail else "3.0"
+    # 列ラベル（通常時：うっすら / 拡大時：くっきり＋中央通路にも表示）
     for b, by in venue["block_y"].items():
         if not (target_floor == "3F" and b in ("し", "す")):
-            parts.append(f'<text x="29.5" y="{by + 0.9:.1f}" text-anchor="middle" font-size="{aisle_size}" font-weight="bold" fill="{aisle_color}">{b}{"列" if show_aisle_detail else ""}</text>')
-        parts.append(f'<text x="63.5" y="{by + 0.9:.1f}" text-anchor="middle" font-size="{aisle_size}" font-weight="bold" fill="{aisle_color}">{b}{"列" if show_aisle_detail else ""}</text>')
-        if show_aisle_detail:
-            parts.append(f'<text x="46.5" y="{by + 0.8:.1f}" text-anchor="middle" font-size="1.9" font-weight="bold" fill="#00f5d4">{b}</text>')
+            parts.append(f'<text x="29.5" y="{by + 0.9:.1f}" text-anchor="middle" font-size="2.9" font-weight="bold" fill="{MAP_COLORS["aisle_text"]}">{b}</text>')
+            parts.append(f'<text class="lod-aisle" x="29.5" y="{by + 0.9:.1f}" text-anchor="middle" font-size="2.5" font-weight="bold" fill="#00f5d4">{b}列</text>')
+        parts.append(f'<text x="63.5" y="{by + 0.9:.1f}" text-anchor="middle" font-size="2.9" font-weight="bold" fill="{MAP_COLORS["aisle_text"]}">{b}</text>')
+        parts.append(f'<text class="lod-aisle" x="63.5" y="{by + 0.9:.1f}" text-anchor="middle" font-size="2.5" font-weight="bold" fill="#00f5d4">{b}列</text>')
+        parts.append(f'<text class="lod-aisle" x="46.5" y="{by + 0.8:.1f}" text-anchor="middle" font-size="1.9" font-weight="bold" fill="#00f5d4">{b}</text>')
         if b in venue["pillars"]:
             for px in (18, 35, 58, 75):
                 parts.append(f'<circle cx="{px}" cy="{by:.1f}" r="0.9" fill="#334155"/>')
@@ -222,7 +214,7 @@ def create_svg_map(target_floor, zoom=1.0):
         parts.append(f'<rect x="{fac["x"]}" y="{fac["y"]}" width="{fac["w"]}" height="{fac["h"]}" rx="1.2" fill="{fill}" stroke="{stroke}" stroke-width="0.3"/>')
         parts.append(f'<text x="{fac["x"] + fac["w"]/2}" y="{fac["y"] + fac["h"]/2 + 0.9}" text-anchor="middle" font-size="2.3" fill="{MAP_COLORS["facility_text"]}">{fac["label"]}</text>')
 
-    # ブース本体（ジャンルフィルタ＋ピン止め＋拡大時ブース番号）
+    # ブース本体
     for _, row in floor_df.iterrows():
         bid = row["id"]
         is_pin = bid in pinned_ids
@@ -239,17 +231,17 @@ def create_svg_map(target_floor, zoom=1.0):
         sx = row["x"] - 0.85
         sy = row["y"] - 0.85
         parts.append(
-            f'<rect x="{sx:.2f}" y="{sy:.2f}" width="1.7" height="1.7" rx="0.35" '
+            f'<rect class="booth-rect" data-bid="{bid}" x="{sx:.2f}" y="{sy:.2f}" width="1.7" height="1.7" rx="0.35" '
             f'fill="{color}" fill-opacity="{fill_op}" stroke="{color}" stroke-width="{sw}" '
-            f'{glow} style="cursor:pointer" onclick="emitEvent(\'booth_click\', \'{bid}\')">'
+            f'{glow} style="cursor:pointer">'
             f'<title>{bid} {row["name"]}</title></rect>'
         )
 
         if is_pin:
             parts.append(f'<text x="{row["x"]:.2f}" y="{row["y"] + 0.65:.2f}" text-anchor="middle" font-size="2.0" fill="#fee440" pointer-events="none">★</text>')
-        elif show_booth_num and is_active:
+        elif is_active:
             short_num = bid.split("-")[-1].split("〜")[0].split("~")[0]
-            parts.append(f'<text x="{row["x"]:.2f}" y="{row["y"] + 0.35:.2f}" text-anchor="middle" font-size="0.85" font-weight="bold" fill="#f8fafc" pointer-events="none">{short_num}</text>')
+            parts.append(f'<text class="lod-booth" x="{row["x"]:.2f}" y="{row["y"] + 0.35:.2f}" text-anchor="middle" font-size="0.82" font-weight="bold" fill="#f8fafc" pointer-events="none">{short_num}</text>')
 
     parts.append('</svg>')
     return "\n".join(parts)
@@ -258,7 +250,7 @@ def create_svg_map(target_floor, zoom=1.0):
 # ④ 画面UI
 ui.dark_mode().enable()
 ui.query("body").style("background-color: #0b0e14; color: #f1f5f9;")
-ui.query(".nicegui-content").classes("max-w-md mx-auto px-3 py-3 gap-2.5")
+ui.query(".nicegui-content").classes("max-w-md mx-auto px-3 py-3 gap-2.5 pb-16")
 
 ui.add_head_html('''
 <style>
@@ -271,10 +263,22 @@ ui.add_head_html('''
 @keyframes float-chara { 0%, 100% { transform: translateY(0px); } 50% { transform: translateY(-8px); } }
 .chara-float { animation: float-chara 2.6s ease-in-out infinite; cursor: pointer; transition: transform 0.15s; }
 .chara-float:active { transform: scale(0.9); }
+
+/* 拡大率に応じた番号表示（LOD） */
+#map-viewport .lod-aisle,
+#map-viewport .lod-booth { opacity: 0; transition: opacity 0.15s ease; pointer-events: none; }
+#map-viewport.zoom-mid .lod-aisle { opacity: 1; }
+#map-viewport.zoom-high .lod-aisle,
+#map-viewport.zoom-high .lod-booth { opacity: 1; }
+
+/* iPhone下部アドレスバー・セーフエリア回避 */
+.safe-bottom-card {
+    padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)) !important;
+}
 </style>
 ''')
 
-# トップヘッダー ＋ ★ピン一覧へのリンクボタン
+# トップヘッダー ＋ ★ピン一覧ボタン
 with ui.row().classes("w-full items-center justify-between pt-1"):
     with ui.column().classes("gap-0"):
         ui.label("文フリ京都11 地図アプリ").classes("text-lg font-bold tracking-wide text-slate-100")
@@ -284,8 +288,8 @@ with ui.row().classes("w-full items-center justify-between pt-1"):
     )
 
 def update_map():
-    map_view.set_content(create_svg_map(floor_toggle.value, zoom_state["level"]))
-    zoom_label.set_text(f"{int(zoom_state['level'] * 100)}%")
+    map_view.set_content(create_svg_map(floor_toggle.value))
+    ui.run_javascript("window.resetMapZoom && window.resetMapZoom();")
 
 def update_pin_badge():
     pin_list_btn.set_text(f"★ ピン一覧 ({len(pinned_ids)})")
@@ -331,7 +335,7 @@ with ui.row().classes("w-full items-center bg-[#161d2b] border border-[#2c3a54] 
     search_input.on("keydown.enter", run_api_search)
     ui.button(icon="search", on_click=run_api_search).props("flat round dense color=cyan-3")
 
-# カレンダー風ジャンル切替トグル（折りたたみ式）
+# ジャンル色フィルター
 genre_buttons = {}
 
 def style_genre_btn(btn, genre_name):
@@ -347,7 +351,7 @@ def toggle_genre(genre_name):
     else:
         active_genres.add(genre_name)
     style_genre_btn(genre_buttons[genre_name], genre_name)
-    update_map()
+    map_view.set_content(create_svg_map(floor_toggle.value))
 
 def set_all_genres(on: bool):
     active_genres.clear()
@@ -355,9 +359,9 @@ def set_all_genres(on: bool):
         active_genres.update(all_genres)
     for g, b in genre_buttons.items():
         style_genre_btn(b, g)
-    update_map()
+    map_view.set_content(create_svg_map(floor_toggle.value))
 
-with ui.expansion("ジャンルで色分けが出来るよ", icon="palette").classes(
+with ui.expansion("ジャンル色フィルター（タップでON/OFF）", icon="palette").classes(
     "w-full bg-[#161d2b] border border-[#2c3a54] rounded-2xl text-xs text-slate-200"
 ).props("dense"):
     with ui.row().classes("w-full gap-1.5 pb-2"):
@@ -371,31 +375,21 @@ with ui.expansion("ジャンルで色分けが出来るよ", icon="palette").cla
             genre_buttons[g] = btn
             style_genre_btn(btn, g)
 
-# ズーム操作バー
-def change_zoom(delta):
-    levels = [1.0, 1.8, 2.6]
-    idx = levels.index(zoom_state["level"]) if zoom_state["level"] in levels else 0
-    new_idx = max(0, min(len(levels) - 1, idx + delta))
-    zoom_state["level"] = levels[new_idx]
-    update_map()
-
-def reset_zoom():
-    zoom_state["level"] = 1.0
-    update_map()
-
+# ズーム案内 ＋ リセットボタン
 with ui.row().classes("w-full items-center justify-between px-1"):
-    ui.label("拡大すると通路・ブース番号を表示").classes("text-[11px] text-slate-400")
-    with ui.row().classes("items-center gap-1"):
-        ui.button("－", on_click=lambda: change_zoom(-1)).props("dense unelevated").classes("bg-[#161d2b] border border-[#2c3a54] text-slate-200 px-2 rounded-lg text-xs")
-        zoom_label = ui.label("100%").classes("text-xs text-cyan-300 font-mono w-10 text-center")
-        ui.button("＋", on_click=lambda: change_zoom(1)).props("dense unelevated").classes("bg-[#161d2b] border border-[#2c3a54] text-slate-200 px-2 rounded-lg text-xs")
-        ui.button("戻す", on_click=reset_zoom).props("dense flat no-caps").classes("text-[11px] text-slate-400")
+    ui.label("2本指で拡大すると通路・番号を表示").classes("text-[11px] text-slate-400")
+    ui.button("倍率リセット", on_click=lambda: ui.run_javascript("window.resetMapZoom && window.resetMapZoom();")).props(
+        "dense flat no-caps"
+    ).classes("text-[11px] text-cyan-300")
 
-# スクロール可能なマップ枠
-with ui.element("div").classes("w-full overflow-auto rounded-2xl border border-[#1e293b] max-h-[62vh]"):
-    map_view = ui.html(create_svg_map("1F", 1.0), sanitize=False).classes("w-full")
+# ピンチズーム＆パン対応のマップ枠
+with ui.element("div").props('id="map-viewport"').classes(
+    "w-full overflow-hidden rounded-2xl border border-[#1e293b] bg-[#0b0e14] touch-none relative"
+):
+    with ui.element("div").props('id="map-stage"').style("transform-origin: 0 0; will-change: transform;"):
+        map_view = ui.html(create_svg_map("1F"), sanitize=False).classes("w-full")
 
-# --- 詳細カード ---
+# --- 詳細カード（タップ時に下から浮き上がるボトムシート・iPhoneアドレスバー回避） ---
 detail_cache = {}
 selected_booth = {"id": None, "name": "", "genre": ""}
 
@@ -412,32 +406,37 @@ def fetch_circle_detail(name):
     except Exception:
         return []
 
-with ui.card().classes("w-full bg-[#161d2b] border border-[#2c3a54] rounded-2xl p-4 gap-2"):
-    detail_title = ui.label("ブースをタップして詳細を表示").classes("text-base font-bold text-slate-100")
-    detail_genre = ui.label("").classes("text-xs px-3 py-0.5 rounded-full bg-[#ff2a85]/15 border border-[#ff2a85] text-[#ff7ab6] w-fit")
-    detail_genre.set_visibility(False)
-    with ui.row().classes("w-full items-center justify-between no-wrap gap-3 pt-1"):
+detail_dialog = ui.dialog().props('position="bottom"')
+with detail_dialog, ui.card().classes(
+    "w-full max-w-md bg-[#161d2b] border-t border-x border-[#00f5d4]/50 rounded-t-3xl p-4 gap-2 safe-bottom-card"
+):
+    with ui.row().classes("w-full items-start justify-between no-wrap gap-2"):
+        with ui.column().classes("gap-1 flex-grow"):
+            detail_title = ui.label("").classes("text-base font-bold text-slate-100 leading-snug")
+            detail_genre = ui.label("").classes("text-xs px-3 py-0.5 rounded-full bg-[#ff2a85]/15 border border-[#ff2a85] text-[#ff7ab6] w-fit")
+        ui.button(icon="close", on_click=detail_dialog.close).props("flat round dense color=grey-4")
+
+    with ui.row().classes("w-full items-center justify-between no-wrap gap-3 pt-2"):
         with ui.row().classes("items-center gap-3 no-wrap"):
             detail_cover = ui.image("").classes("w-12 h-16 rounded-md object-cover bg-[#0b0e14] shrink-0")
             detail_cover.set_visibility(False)
             with ui.column().classes("gap-0"):
                 detail_work = ui.label("").classes("text-xs text-slate-200 font-medium")
                 detail_price = ui.label("").classes("text-xs text-slate-400")
-        pin_btn = ui.button("☆ ピン止め", on_click=lambda: toggle_pin()).props("no-caps unelevated").classes("rounded-full text-xs font-bold px-3 py-1 shrink-0")
-        pin_btn.set_visibility(False)
+        pin_btn = ui.button("☆ ピン止め", on_click=lambda: toggle_pin()).props("no-caps unelevated").classes(
+            "rounded-full text-xs font-bold px-4 py-2 shrink-0"
+        )
 
 def refresh_pin_button():
     bid = selected_booth["id"]
     if not bid:
-        pin_btn.set_visibility(False)
         return
-    pin_btn.set_visibility(True)
     if bid in pinned_ids:
-        pin_btn.set_text(f"★ ピン止め中 ({bid.split('〜')[0]})")
-        pin_btn.style("background: rgba(254, 228, 64, 0.18); color: #fee440; border: 1.5px solid #fee440;")
+        pin_btn.set_text(f"★ ピン止め中")
+        pin_btn.style("background: rgba(254, 228, 64, 0.20); color: #fee440; border: 1.5px solid #fee440;")
     else:
-        pin_btn.set_text(f"☆ ピン止め ({bid.split('〜')[0]})")
-        pin_btn.style("background: #1e293b; color: #cbd5e1; border: 1px solid #475569;")
+        pin_btn.set_text(f"☆ ピン止め")
+        pin_btn.style("background: #1e293b; color: #f8fafc; border: 1px solid #475569;")
 
 def toggle_pin():
     bid = selected_booth["id"]
@@ -454,7 +453,7 @@ def toggle_pin():
         ui.timer(3.0, lambda: chara_img.set_source("chara.png"), once=True)
     update_pin_badge()
     refresh_pin_button()
-    update_map()
+    map_view.set_content(create_svg_map(floor_toggle.value))
 
 def select_booth_by_id(bid):
     hit = df[df["id"] == bid]
@@ -465,8 +464,13 @@ def select_booth_by_id(bid):
     selected_booth.update({"id": booth_id, "name": name, "genre": genre})
     detail_title.set_text(f"{booth_id}  {name}")
     detail_genre.set_text(genre)
-    detail_genre.set_visibility(True)
     refresh_pin_button()
+
+    # 先にシートを開いて即レス感を出す
+    detail_work.set_text("読み込み中…")
+    detail_price.set_text("")
+    detail_cover.set_visibility(False)
+    detail_dialog.open()
 
     items = fetch_circle_detail(name)
     first_item = next((r["item"] for r in items if r.get("item")), None)
@@ -478,16 +482,13 @@ def select_booth_by_id(bid):
         if imgs.get("small"):
             detail_cover.set_source(imgs["small"])
             detail_cover.set_visibility(True)
-        else:
-            detail_cover.set_visibility(False)
     else:
         detail_work.set_text("（作品情報の登録なし）")
         detail_price.set_text("")
-        detail_cover.set_visibility(False)
 
 ui.on("booth_click", lambda e: select_booth_by_id(e.args))
 
-# --- ★ ピン止め一覧ダイアログ（ページ） ---
+# --- ★ ピン止め一覧ダイアログ ---
 pin_dialog = ui.dialog()
 with pin_dialog, ui.card().classes("w-full max-w-md bg-[#0b0e14] border border-[#fee440]/50 rounded-2xl p-4 gap-3"):
     with ui.row().classes("w-full items-center justify-between"):
@@ -505,7 +506,7 @@ def remove_from_pin_list(bid):
     pinned_ids.discard(bid)
     update_pin_badge()
     refresh_pin_button()
-    update_map()
+    map_view.set_content(create_svg_map(floor_toggle.value))
     render_pin_list()
 
 def render_pin_list():
@@ -529,10 +530,10 @@ def open_pin_dialog():
 
 # --- 画面右下の案内キャラ＆吹き出し（ドラッグ移動対応） ---
 chara_lines = [
-    "気になるブースを★でピン止めしよ♪",
-    "1Fと3F、上のタブで切り替えられるよ！",
-    "＋ボタンで拡大すると番号が出るよ",
-    "ジャンル色フィルターで押し作家探してみて",
+    "気になるブース、★でピン止めしよ♪",
+    "2本指で地図を広げると番号が出るよっ",
+    "邪魔だったら指で隅っこに動かしてね〜",
+    "ジャンル色フィルターで推しジャンル探そ♪",
 ]
 line_idx = {"i": 0}
 
@@ -551,67 +552,161 @@ with ui.column().props('id="chara-dock"').classes(
         "w-24 h-24 object-contain chara-float pointer-events-auto drop-shadow-lg touch-none select-none"
     )
 
+# --- シームレスなピンチズーム・パン ＆ キャラ移動スクリプト ---
 ui.add_body_html('''
 <script>
 (() => {
+  // 1. マップのシームレスピンチズーム＆パン
+  const initMapZoom = () => {
+    const vp = document.getElementById("map-viewport");
+    const stage = document.getElementById("map-stage");
+    if (!vp || !stage || vp.dataset.zoomBound) return;
+    vp.dataset.zoomBound = "1";
+
+    let scale = 1, tx = 0, ty = 0;
+    let pointers = new Map();
+    let startDist = 0, startScale = 1, startMid = {x: 0, y: 0}, startTx = 0, startTy = 0;
+    let moved = false, dragStart = {x: 0, y: 0};
+
+    const clamp = () => {
+      const w = vp.clientWidth;
+      const h = vp.clientHeight;
+      const minX = Math.min(0, w - w * scale);
+      const minY = Math.min(0, h - h * scale);
+      tx = Math.max(minX, Math.min(0, tx));
+      ty = Math.max(minY, Math.min(0, ty));
+    };
+
+    const apply = () => {
+      clamp();
+      stage.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`;
+      vp.classList.toggle("zoom-mid", scale >= 1.6);
+      vp.classList.toggle("zoom-high", scale >= 2.2);
+    };
+
+    window.resetMapZoom = () => { scale = 1; tx = 0; ty = 0; apply(); };
+
+    const getDist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    const getMid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+
+    vp.addEventListener("pointerdown", (e) => {
+      vp.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 1) {
+        moved = false;
+        dragStart = { x: e.clientX, y: e.clientY };
+        startTx = tx; startTy = ty;
+      } else if (pointers.size === 2) {
+        moved = true;
+        const pts = [...pointers.values()];
+        startDist = getDist(pts[0], pts[1]);
+        startScale = scale;
+        const rect = vp.getBoundingClientRect();
+        const mid = getMid(pts[0], pts[1]);
+        startMid = { x: mid.x - rect.left, y: mid.y - rect.top };
+        startTx = tx; startTy = ty;
+      }
+    });
+
+    vp.addEventListener("pointermove", (e) => {
+      if (!pointers.has(e.pointerId)) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (pointers.size === 1 && scale > 1) {
+        const dx = e.clientX - dragStart.x;
+        const dy = e.clientY - dragStart.y;
+        if (Math.hypot(dx, dy) > 6) moved = true;
+        tx = startTx + dx;
+        ty = startTy + dy;
+        apply();
+      } else if (pointers.size === 2) {
+        const pts = [...pointers.values()];
+        const dist = getDist(pts[0], pts[1]);
+        if (startDist > 0) {
+          const newScale = Math.max(1, Math.min(4.0, startScale * (dist / startDist)));
+          const ratio = newScale / startScale;
+          tx = startMid.x - (startMid.x - startTx) * ratio;
+          ty = startMid.y - (startMid.y - startTy) * ratio;
+          scale = newScale;
+          apply();
+        }
+      }
+    });
+
+    const onUp = (e) => {
+      if (pointers.size === 1 && !moved) {
+        const el = document.elementFromPoint(e.clientX, e.clientY);
+        const rect = el && el.closest(".booth-rect");
+        if (rect && rect.dataset.bid) {
+          emitEvent("booth_click", rect.dataset.bid);
+        }
+      }
+      pointers.delete(e.pointerId);
+      if (pointers.size === 1) {
+        const p = [...pointers.values()][0];
+        dragStart = { x: p.x, y: p.y };
+        startTx = tx; startTy = ty;
+      }
+    };
+    vp.addEventListener("pointerup", onUp);
+    vp.addEventListener("pointercancel", onUp);
+
+    // PC確認用のホイールズーム
+    vp.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const rect = vp.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const factor = e.deltaY < 0 ? 1.15 : 0.87;
+      const newScale = Math.max(1, Math.min(4.0, scale * factor));
+      const ratio = newScale / scale;
+      tx = mx - (mx - tx) * ratio;
+      ty = my - (my - ty) * ratio;
+      scale = newScale;
+      apply();
+    }, { passive: false });
+  };
+
+  // 2. キャラのドラッグ移動
   const initDrag = () => {
     const dock = document.getElementById("chara-dock");
     const img = document.getElementById("chara-img");
     if (!dock || !img || img.dataset.dragBound) return;
     img.dataset.dragBound = "1";
-
     let dragging = false, moved = false, suppressClick = false;
     let startX = 0, startY = 0, origLeft = 0, origTop = 0, dockW = 0, dockH = 0;
 
     img.addEventListener("pointerdown", (e) => {
       const rect = dock.getBoundingClientRect();
-      dragging = true;
-      moved = false;
-      startX = e.clientX;
-      startY = e.clientY;
-      origLeft = rect.left;
-      origTop = rect.top;
-      dockW = rect.width;
-      dockH = rect.height;
+      dragging = true; moved = false;
+      startX = e.clientX; startY = e.clientY;
+      origLeft = rect.left; origTop = rect.top;
+      dockW = rect.width; dockH = rect.height;
       img.setPointerCapture(e.pointerId);
     });
-
     img.addEventListener("pointermove", (e) => {
       if (!dragging) return;
-      const dx = e.clientX - startX;
-      const dy = e.clientY - startY;
+      const dx = e.clientX - startX, dy = e.clientY - startY;
       if (Math.hypot(dx, dy) > 8) moved = true;
       if (!moved) return;
-
-      const x = Math.max(8, Math.min(window.innerWidth - dockW - 8, origLeft + dx));
-      const y = Math.max(8, Math.min(window.innerHeight - dockH - 8, origTop + dy));
-      dock.style.left = x + "px";
-      dock.style.top = y + "px";
-      dock.style.right = "auto";
-      dock.style.bottom = "auto";
+      dock.style.left = Math.max(8, Math.min(window.innerWidth - dockW - 8, origLeft + dx)) + "px";
+      dock.style.top = Math.max(8, Math.min(window.innerHeight - dockH - 8, origTop + dy)) + "px";
+      dock.style.right = "auto"; dock.style.bottom = "auto";
     });
-
     const endDrag = () => {
       if (!dragging) return;
       dragging = false;
-      if (moved) {
-        suppressClick = true;
-        setTimeout(() => { suppressClick = false; }, 150);
-      }
+      if (moved) { suppressClick = true; setTimeout(() => { suppressClick = false; }, 150); }
     };
     img.addEventListener("pointerup", endDrag);
     img.addEventListener("pointercancel", endDrag);
-
     img.addEventListener("click", (e) => {
-      if (suppressClick) {
-        e.stopImmediatePropagation();
-        e.preventDefault();
-      }
+      if (suppressClick) { e.stopImmediatePropagation(); e.preventDefault(); }
     }, true);
   };
 
-  setTimeout(initDrag, 300);
-  const obs = new MutationObserver(initDrag);
+  setTimeout(() => { initMapZoom(); initDrag(); }, 300);
+  const obs = new MutationObserver(() => { initMapZoom(); initDrag(); });
   obs.observe(document.body, { childList: true, subtree: true });
 })();
 </script>
