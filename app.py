@@ -361,7 +361,7 @@ def set_all_genres(on: bool):
         style_genre_btn(b, g)
     map_view.set_content(create_svg_map(floor_toggle.value))
 
-with ui.expansion("ジャンル色フィルター（タップでON/OFF）", icon="palette").classes(
+with ui.expansion("ジャンル別に絞り込み", icon="palette").classes(
     "w-full bg-[#161d2b] border border-[#2c3a54] rounded-2xl text-xs text-slate-200"
 ).props("dense"):
     with ui.row().classes("w-full gap-1.5 pb-2"):
@@ -533,7 +533,7 @@ chara_lines = [
     "気になるブース、★でピン止めしよ♪",
     "2本指で地図を広げると番号が出るよっ",
     "邪魔だったら指で隅っこに動かしてね〜",
-    "ジャンル色フィルターで推しジャンル探そ♪",
+    "迷子にならないようにね？",
 ]
 line_idx = {"i": 0}
 
