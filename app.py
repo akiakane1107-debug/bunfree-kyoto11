@@ -79,7 +79,7 @@ VENUE_MAPS = {
 
 # ② ブース番号 → 公式図面の (floor, x, y) 座標へ変換
 def booth_to_xy(floor_name, booth_id):
-    floor = "3F" if ("3" in floor_name or "第三" in floor_name) else "1F"
+    floor = "3F" if ("3F" in floor_name or "3階" in floor_name or "第三" in floor_name) else "1F"
     parts = booth_id.split("-")
     if len(parts) < 2:
         return floor, 47.0, 50.0
