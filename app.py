@@ -563,3 +563,5 @@ with detail_dialog, ui.card().classes(
                 detail_work = ui.label("").classes("text-xs text-slate-200 font-medium")
                 detail_price = ui.label("").classes("text-xs text-slate-400")
         pin_btn = ui.button
+
+
