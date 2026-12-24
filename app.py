@@ -4,7 +4,7 @@ import pandas as pd
 import requests
 from nicegui import ui
 
-# ① 全国イベント設定（ブース情報が出たら status を "open" にしてデータを足すだけ）
+# ① 全国イベント設定
 EVENTS = {
     "kyoto11": {
         "name": "文学フリマ京都11",
@@ -80,31 +80,81 @@ EVENTS = {
 }
 
 current_event = {"key": "kyoto11"}
+theme_state = {"mode": "dark"}  # "dark" or "ud"
 pinned_by_event = {k: set() for k in EVENTS}
 search_cache = {}
 
 BLOCKS_1F = list("ABCDEFGHIJKL")
 BLOCKS_3F = list("あいうえおかきくけこさしす")
 
-GENRE_COLORS = {
-    "小説":             "#00f5d4",
-    "評論・研究":       "#ff2a85",
-    "ノンフィクション": "#fee440",
-    "詩歌":             "#9b5de5",
-    "その他":           "#6c7a89",
-}
-EXTRA_PALETTE = ["#38bdf8", "#fb7185", "#4ade80", "#f97316", "#c084fc", "#2dd4bf"]
-
-MAP_COLORS = {
-    "canvas_bg":     "#0b0e14",
-    "hall_fill":     "#131824",
-    "hall_line":     "#00f5d4",
-    "aisle_text":    "rgba(0, 245, 212, 0.28)",
-    "facility_fill": "#1b2333",
-    "facility_line": "#3b4c6b",
-    "facility_text": "#94a3b8",
-    "special_fill":  "#241b2f",
-    "special_line":  "#9b5de5",
+# テーマ別カラーパレット（ダーク：ネオン / UD：カラーユニバーサルデザイン推奨色）
+THEME_PALETTES = {
+    "dark": {
+        "genres": {
+            "小説":             "#00f5d4",
+            "評論・研究":       "#ff2a85",
+            "ノンフィクション": "#fee440",
+            "詩歌":             "#9b5de5",
+            "その他":           "#6c7a89",
+        },
+        "extra": ["#38bdf8", "#fb7185", "#4ade80", "#f97316", "#c084fc", "#2dd4bf"],
+        "map": {
+            "canvas_bg":     "#0b0e14",
+            "hall_fill":     "#131824",
+            "hall_line":     "#00f5d4",
+            "center_line":   "#1e293b",
+            "aisle_text":    "rgba(0, 245, 212, 0.28)",
+            "aisle_zoom":    "#00f5d4",
+            "pillar":        "#334155",
+            "facility_fill": "#1b2333",
+            "facility_line": "#3b4c6b",
+            "facility_text": "#94a3b8",
+            "special_fill":  "#241b2f",
+            "special_line":  "#9b5de5",
+            "inactive":      "#1e293b",
+            "booth_num":     "#f8fafc",
+            "booth_fill_op": "0.22",
+            "use_glow":      True,
+            # ピン止め：白ベタ＋赤太枠＋赤★（どのジャンル色とも被らない）
+            "pin_fill":      "#ffffff",
+            "pin_fill_op":   "0.92",
+            "pin_stroke":    "#ff1744",
+            "pin_star":      "#ff1744",
+        },
+    },
+    "ud": {
+        "genres": {
+            "小説":             "#005aff",  # CUD 青
+            "評論・研究":       "#ff4b00",  # CUD 赤橙
+            "ノンフィクション": "#f6aa00",  # CUD 黄
+            "詩歌":             "#03af7a",  # CUD 緑
+            "その他":           "#6b7280",  # ニュートラルグレー
+        },
+        "extra": ["#4dc4ff", "#990099", "#804000", "#ff8082", "#1971ff", "#008060"],
+        "map": {
+            "canvas_bg":     "#f8fafc",
+            "hall_fill":     "#ffffff",
+            "hall_line":     "#334155",
+            "center_line":   "#cbd5e1",
+            "aisle_text":    "rgba(15, 23, 42, 0.25)",
+            "aisle_zoom":    "#0f172a",
+            "pillar":        "#94a3b8",
+            "facility_fill": "#e2e8f0",
+            "facility_line": "#64748b",
+            "facility_text": "#1e293b",
+            "special_fill":  "#f1f5f9",
+            "special_line":  "#475569",
+            "inactive":      "#cbd5e1",
+            "booth_num":     "#0f172a",
+            "booth_fill_op": "0.28",
+            "use_glow":      False,
+            # ピン止め：黒ベタ＋白枠＋白抜★（CUD配色の中で絶対に被らない）
+            "pin_fill":      "#111827",
+            "pin_fill_op":   "0.96",
+            "pin_stroke":    "#ffffff",
+            "pin_star":      "#ffffff",
+        },
+    },
 }
 
 VENUE_MAPS = {
@@ -164,6 +214,14 @@ def get_countdown_text(target_date: date) -> str:
 
 def get_pinned_set():
     return pinned_by_event[current_event["key"]]
+
+
+def get_genre_color(genre_name: str) -> str:
+    pal = THEME_PALETTES[theme_state["mode"]]
+    if genre_name in pal["genres"]:
+        return pal["genres"][genre_name]
+    idx = all_genres.index(genre_name) if genre_name in all_genres else 0
+    return pal["extra"][idx % len(pal["extra"])]
 
 
 # ② ブース番号 → 公式図面の (floor, x, y) 座標へ変換
@@ -232,12 +290,7 @@ def load_kyoto_booths(filepath="kyoto_raw.txt"):
     return loaded_df
 
 df = load_kyoto_booths()
-
 all_genres = list(dict.fromkeys(df["main_genre"].dropna().tolist()))
-for idx, g in enumerate(all_genres):
-    if g not in GENRE_COLORS:
-        GENRE_COLORS[g] = EXTRA_PALETTE[idx % len(EXTRA_PALETTE)]
-
 active_genres = set(all_genres)
 
 
@@ -268,81 +321,85 @@ def fetch_booths_from_api(keyword):
     return result_list
 
 
-# ③ SVG地図の生成
+# ③ SVG地図の生成（ダーク / UDライト両対応）
 def create_svg_map(target_floor):
     venue = VENUE_MAPS[target_floor]
     floor_df = df[df["floor"] == target_floor].copy()
     pinned_ids = get_pinned_set()
+    mc = THEME_PALETTES[theme_state["mode"]]["map"]
+    glow_attr = 'filter="url(#glow)"' if mc["use_glow"] else ""
 
     parts = [
-        '<svg id="venue-svg" viewBox="0 0 100 136" style="width:100%; height:auto; display:block; background:#0b0e14;" class="select-none">',
+        f'<svg id="venue-svg" viewBox="0 0 100 136" style="width:100%; height:auto; display:block; background:{mc["canvas_bg"]};" class="select-none">',
         '<defs>',
         '  <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">',
         '    <feGaussianBlur stdDeviation="0.55" result="blur"/>',
         '    <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>',
         '  </filter>',
         '</defs>',
-        f'<rect x="12" y="3" width="70" height="129" rx="2.5" fill="{MAP_COLORS["hall_fill"]}" stroke="{MAP_COLORS["hall_line"]}" stroke-width="0.5" filter="url(#glow)"/>',
-        '<line x1="46.5" y1="5" x2="46.5" y2="100" stroke="#1e293b" stroke-width="0.4" stroke-dasharray="1.5,1.5"/>',
+        f'<rect x="12" y="3" width="70" height="129" rx="2.5" fill="{mc["hall_fill"]}" stroke="{mc["hall_line"]}" stroke-width="0.55" {glow_attr}/>',
+        f'<line x1="46.5" y1="5" x2="46.5" y2="100" stroke="{mc["center_line"]}" stroke-width="0.4" stroke-dasharray="1.5,1.5"/>',
     ]
 
     for b, by in venue["block_y"].items():
         if not (target_floor == "3F" and b in ("し", "す")):
-            parts.append(f'<text x="29.5" y="{by + 0.9:.1f}" text-anchor="middle" font-size="2.9" font-weight="bold" fill="{MAP_COLORS["aisle_text"]}">{b}</text>')
-            parts.append(f'<text class="lod-aisle" x="29.5" y="{by + 0.9:.1f}" text-anchor="middle" font-size="2.5" font-weight="bold" fill="#00f5d4">{b}列</text>')
-        parts.append(f'<text x="63.5" y="{by + 0.9:.1f}" text-anchor="middle" font-size="2.9" font-weight="bold" fill="{MAP_COLORS["aisle_text"]}">{b}</text>')
-        parts.append(f'<text class="lod-aisle" x="63.5" y="{by + 0.9:.1f}" text-anchor="middle" font-size="2.5" font-weight="bold" fill="#00f5d4">{b}列</text>')
-        parts.append(f'<text class="lod-aisle" x="46.5" y="{by + 0.8:.1f}" text-anchor="middle" font-size="1.9" font-weight="bold" fill="#00f5d4">{b}</text>')
+            parts.append(f'<text x="29.5" y="{by + 0.9:.1f}" text-anchor="middle" font-size="2.9" font-weight="bold" fill="{mc["aisle_text"]}">{b}</text>')
+            parts.append(f'<text class="lod-aisle" x="29.5" y="{by + 0.9:.1f}" text-anchor="middle" font-size="2.5" font-weight="bold" fill="{mc["aisle_zoom"]}">{b}列</text>')
+        parts.append(f'<text x="63.5" y="{by + 0.9:.1f}" text-anchor="middle" font-size="2.9" font-weight="bold" fill="{mc["aisle_text"]}">{b}</text>')
+        parts.append(f'<text class="lod-aisle" x="63.5" y="{by + 0.9:.1f}" text-anchor="middle" font-size="2.5" font-weight="bold" fill="{mc["aisle_zoom"]}">{b}列</text>')
+        parts.append(f'<text class="lod-aisle" x="46.5" y="{by + 0.8:.1f}" text-anchor="middle" font-size="1.9" font-weight="bold" fill="{mc["aisle_zoom"]}">{b}</text>')
         if b in venue["pillars"]:
             for px in (18, 35, 58, 75):
-                parts.append(f'<circle cx="{px}" cy="{by:.1f}" r="0.9" fill="#334155"/>')
+                parts.append(f'<circle cx="{px}" cy="{by:.1f}" r="0.9" fill="{mc["pillar"]}"/>')
 
     for fac in venue["facilities"]:
         is_sp = fac.get("special", False)
-        fill = MAP_COLORS["special_fill"] if is_sp else MAP_COLORS["facility_fill"]
-        stroke = MAP_COLORS["special_line"] if is_sp else MAP_COLORS["facility_line"]
-        parts.append(f'<rect x="{fac["x"]}" y="{fac["y"]}" width="{fac["w"]}" height="{fac["h"]}" rx="1.2" fill="{fill}" stroke="{stroke}" stroke-width="0.3"/>')
-        parts.append(f'<text x="{fac["x"] + fac["w"]/2}" y="{fac["y"] + fac["h"]/2 + 0.9}" text-anchor="middle" font-size="2.3" fill="{MAP_COLORS["facility_text"]}">{fac["label"]}</text>')
+        fill = mc["special_fill"] if is_sp else mc["facility_fill"]
+        stroke = mc["special_line"] if is_sp else mc["facility_line"]
+        parts.append(f'<rect x="{fac["x"]}" y="{fac["y"]}" width="{fac["w"]}" height="{fac["h"]}" rx="1.2" fill="{fill}" stroke="{stroke}" stroke-width="0.35"/>')
+        parts.append(f'<text x="{fac["x"] + fac["w"]/2}" y="{fac["y"] + fac["h"]/2 + 0.9}" text-anchor="middle" font-size="2.3" fill="{mc["facility_text"]}">{fac["label"]}</text>')
 
     for _, row in floor_df.iterrows():
         bid = row["id"]
         is_pin = bid in pinned_ids
         is_active = row["main_genre"] in active_genres
 
-        if is_pin:
-            color, fill_op, sw, glow = "#fee440", "0.42", "0.35", 'filter="url(#glow)"'
-        elif is_active:
-            color = GENRE_COLORS.get(row["main_genre"], "#6c7a89")
-            fill_op, sw, glow = "0.22", "0.22", 'filter="url(#glow)"'
-        else:
-            color, fill_op, sw, glow = "#1e293b", "0.10", "0.14", ""
-
         sx = row["x"] - 0.85
         sy = row["y"] - 0.85
-        parts.append(
-            f'<rect class="booth-rect" data-bid="{bid}" x="{sx:.2f}" y="{sy:.2f}" width="1.7" height="1.7" rx="0.35" '
-            f'fill="{color}" fill-opacity="{fill_op}" stroke="{color}" stroke-width="{sw}" '
-            f'{glow} style="cursor:pointer">'
-            f'<title>{bid} {row["name"]}</title></rect>'
-        )
 
         if is_pin:
-            parts.append(f'<text x="{row["x"]:.2f}" y="{row["y"] + 0.65:.2f}" text-anchor="middle" font-size="2.0" fill="#fee440" pointer-events="none">★</text>')
-        elif is_active:
-            short_num = bid.split("-")[-1].split("〜")[0].split("~")[0]
-            parts.append(f'<text class="lod-booth" x="{row["x"]:.2f}" y="{row["y"] + 0.35:.2f}" text-anchor="middle" font-size="0.82" font-weight="bold" fill="#f8fafc" pointer-events="none">{short_num}</text>')
+            parts.append(
+                f'<rect class="booth-rect" data-bid="{bid}" x="{sx:.2f}" y="{sy:.2f}" width="1.7" height="1.7" rx="0.35" '
+                f'fill="{mc["pin_fill"]}" fill-opacity="{mc["pin_fill_op"]}" stroke="{mc["pin_stroke"]}" stroke-width="0.45" '
+                f'{glow_attr} style="cursor:pointer"><title>{bid} {row["name"]}</title></rect>'
+            )
+            parts.append(f'<text x="{row["x"]:.2f}" y="{row["y"] + 0.65:.2f}" text-anchor="middle" font-size="1.95" font-weight="bold" fill="{mc["pin_star"]}" pointer-events="none">★</text>')
+        else:
+            if is_active:
+                color = get_genre_color(row["main_genre"])
+                fill_op, sw, g_attr = mc["booth_fill_op"], "0.26", glow_attr
+            else:
+                color, fill_op, sw, g_attr = mc["inactive"], "0.12", "0.15", ""
+            parts.append(
+                f'<rect class="booth-rect" data-bid="{bid}" x="{sx:.2f}" y="{sy:.2f}" width="1.7" height="1.7" rx="0.35" '
+                f'fill="{color}" fill-opacity="{fill_op}" stroke="{color}" stroke-width="{sw}" '
+                f'{g_attr} style="cursor:pointer"><title>{bid} {row["name"]}</title></rect>'
+            )
+            if is_active:
+                short_num = bid.split("-")[-1].split("〜")[0].split("~")[0]
+                parts.append(f'<text class="lod-booth" x="{row["x"]:.2f}" y="{row["y"] + 0.35:.2f}" text-anchor="middle" font-size="0.82" font-weight="bold" fill="{mc["booth_num"]}" pointer-events="none">{short_num}</text>')
 
     parts.append('</svg>')
     return "\n".join(parts)
 
 
 # ④ 画面UI
-ui.dark_mode().enable()
-ui.query("body").style("background-color: #0b0e14; color: #f1f5f9;")
+dark_mode = ui.dark_mode(value=True)
 ui.query(".nicegui-content").classes("max-w-md mx-auto px-3 py-3 gap-2.5 pb-16")
 
 ui.add_head_html('''
 <style>
+body { background-color: #0b0e14; color: #f1f5f9; transition: background-color 0.2s, color 0.2s; }
 .neon-toggle { background: #161d2b; border: 1px solid #263147; border-radius: 9999px; padding: 3px; }
 .neon-toggle .q-btn { border-radius: 9999px !important; color: #94a3b8 !important; font-weight: 600; }
 .neon-toggle .q-btn[aria-pressed="true"] {
@@ -358,34 +415,69 @@ ui.add_head_html('''
 #map-viewport.zoom-mid .lod-aisle { opacity: 1; }
 #map-viewport.zoom-high .lod-aisle,
 #map-viewport.zoom-high .lod-booth { opacity: 1; }
-
 .safe-bottom-card { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)) !important; }
+
+/* UDライトモード一括上書き */
+body.ud-light { background-color: #f8fafc !important; color: #0f172a !important; }
+body.ud-light .ui-surface { background-color: #ffffff !important; border-color: #cbd5e1 !important; color: #0f172a !important; }
+body.ud-light .ui-muted { color: #475569 !important; }
+body.ud-light .ui-accent { color: #005aff !important; }
+body.ud-light .ui-badge { background: #e0edff !important; color: #005aff !important; border-color: #005aff !important; }
+body.ud-light .neon-toggle { background: #e2e8f0 !important; border-color: #cbd5e1 !important; }
+body.ud-light .neon-toggle .q-btn { color: #334155 !important; }
+body.ud-light .neon-toggle .q-btn[aria-pressed="true"] {
+    background: #005aff !important; color: #ffffff !important;
+    border: 1.5px solid #005aff !important; box-shadow: none !important;
+}
+body.ud-light .q-field__native, body.ud-light .q-field__input, body.ud-light .q-field__marginal { color: #0f172a !important; }
+body.ud-light .q-field--outlined .q-field__control:before { border-color: #94a3b8 !important; }
+body.ud-light .pin-top-btn { background: #111827 !important; color: #ffffff !important; border-color: #111827 !important; }
 </style>
 ''')
 
-# トップ：会場切替プルダウン ＋ ★ピン一覧ボタン
+# トップ：会場切替プルダウン ＋ テーマ切替 ＋ ★ピン一覧
 event_options = {
     k: f"{v['name']}（{'公開中' if v['status'] == 'open' else '準備中'}）"
     for k, v in EVENTS.items()
 }
 
-with ui.row().classes("w-full items-center justify-between gap-2 pt-1 no-wrap"):
+def toggle_theme():
+    if theme_state["mode"] == "dark":
+        theme_state["mode"] = "ud"
+        dark_mode.disable()
+        ui.run_javascript('document.body.classList.add("ud-light");')
+        theme_btn.set_text("🌙 ダーク")
+    else:
+        theme_state["mode"] = "dark"
+        dark_mode.enable()
+        ui.run_javascript('document.body.classList.remove("ud-light");')
+        theme_btn.set_text("☀️ UD")
+    for g, b in genre_buttons.items():
+        style_genre_btn(b, g)
+    refresh_pin_button()
+    if EVENTS[current_event["key"]]["status"] == "open":
+        map_view.set_content(create_svg_map(floor_toggle.value))
+
+with ui.row().classes("w-full items-center justify-between gap-1.5 pt-1 no-wrap"):
     event_select = ui.select(
         options=event_options,
         value="kyoto11",
         on_change=lambda e: switch_event(e.value),
-    ).props("dense outlined dark options-dense").classes("flex-grow text-sm font-bold")
-    pin_list_btn = ui.button("★ ピン (0)", on_click=lambda: open_pin_dialog()).props("no-caps unelevated").classes(
-        "rounded-full text-xs font-bold px-3 py-1.5 bg-[#fee440]/15 text-[#fee440] border border-[#fee440]/60 shrink-0"
+    ).props("dense outlined options-dense").classes("flex-grow text-sm font-bold")
+    theme_btn = ui.button("☀️ UD", on_click=toggle_theme).props("no-caps unelevated").classes(
+        "rounded-full text-xs font-bold px-2.5 py-1.5 bg-[#161d2b] text-slate-200 border border-[#3b4c6b] shrink-0 ui-surface"
+    )
+    pin_list_btn = ui.button("★ 0", on_click=lambda: open_pin_dialog()).props("no-caps unelevated").classes(
+        "rounded-full text-xs font-bold px-3 py-1.5 bg-white text-[#ff1744] border border-[#ff1744] shrink-0 pin-top-btn"
     )
 
 # 開催日時・会場名・カウントダウンバナー
-with ui.row().classes("w-full items-center justify-between bg-[#161d2b] border border-[#00f5d4]/35 rounded-xl px-3 py-2 gap-2"):
+with ui.row().classes("w-full items-center justify-between bg-[#161d2b] border border-[#00f5d4]/35 rounded-xl px-3 py-2 gap-2 ui-surface"):
     with ui.column().classes("gap-0"):
-        ev_date_label = ui.label("").classes("text-xs font-bold text-cyan-300")
-        ev_venue_label = ui.label("").classes("text-[11px] text-slate-400")
+        ev_date_label = ui.label("").classes("text-xs font-bold text-cyan-300 ui-accent")
+        ev_venue_label = ui.label("").classes("text-[11px] text-slate-400 ui-muted")
     ev_countdown_badge = ui.label("").classes(
-        "text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#00f5d4]/15 text-[#00f5d4] border border-[#00f5d4]/40 shrink-0"
+        "text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#00f5d4]/15 text-[#00f5d4] border border-[#00f5d4]/40 shrink-0 ui-badge"
     )
 
 # --- 公開済み会場用のメインエリア ---
@@ -429,19 +521,25 @@ with map_section:
         else:
             update_map()
 
-    with ui.row().classes("w-full items-center bg-[#161d2b] border border-[#2c3a54] rounded-full px-4 py-0.5"):
-        search_input = ui.input(placeholder="サークル名・キーワードで検索").props("borderless dense dark").classes("flex-grow text-sm")
+    with ui.row().classes("w-full items-center bg-[#161d2b] border border-[#2c3a54] rounded-full px-4 py-0.5 ui-surface"):
+        search_input = ui.input(placeholder="サークル名・キーワードで検索").props("borderless dense").classes("flex-grow text-sm")
         search_input.on("keydown.enter", run_api_search)
-        ui.button(icon="search", on_click=run_api_search).props("flat round dense color=cyan-3")
+        ui.button(icon="search", on_click=run_api_search).props("flat round dense").classes("text-cyan-300 ui-accent")
 
     genre_buttons = {}
 
     def style_genre_btn(btn, genre_name):
-        col = GENRE_COLORS.get(genre_name, "#6c7a89")
+        col = get_genre_color(genre_name)
+        is_ud = theme_state["mode"] == "ud"
         if genre_name in active_genres:
-            btn.style(f"background: {col}26; color: #f8fafc; border: 1.5px solid {col};")
+            txt = "#0f172a" if is_ud else "#f8fafc"
+            bg = f"{col}24" if is_ud else f"{col}26"
+            btn.style(f"background: {bg}; color: {txt}; border: 1.5px solid {col};")
         else:
-            btn.style("background: #131824; color: #64748b; border: 1px solid #263147;")
+            if is_ud:
+                btn.style("background: #f1f5f9; color: #94a3b8; border: 1px solid #cbd5e1;")
+            else:
+                btn.style("background: #131824; color: #64748b; border: 1px solid #263147;")
 
     def toggle_genre(genre_name):
         if genre_name in active_genres:
@@ -460,11 +558,11 @@ with map_section:
         map_view.set_content(create_svg_map(floor_toggle.value))
 
     with ui.expansion("ジャンル色フィルター（タップでON/OFF）", icon="palette").classes(
-        "w-full bg-[#161d2b] border border-[#2c3a54] rounded-2xl text-xs text-slate-200"
+        "w-full bg-[#161d2b] border border-[#2c3a54] rounded-2xl text-xs text-slate-200 ui-surface"
     ).props("dense"):
         with ui.row().classes("w-full gap-1.5 pb-2"):
-            ui.button("すべてON", on_click=lambda: set_all_genres(True)).props("flat dense no-caps size=sm").classes("text-cyan-300")
-            ui.button("すべてOFF", on_click=lambda: set_all_genres(False)).props("flat dense no-caps size=sm").classes("text-slate-400")
+            ui.button("すべてON", on_click=lambda: set_all_genres(True)).props("flat dense no-caps size=sm").classes("text-cyan-300 ui-accent")
+            ui.button("すべてOFF", on_click=lambda: set_all_genres(False)).props("flat dense no-caps size=sm").classes("text-slate-400 ui-muted")
         with ui.row().classes("w-full flex-wrap gap-1.5 pb-1"):
             for g in all_genres:
                 btn = ui.button(f"● {g}", on_click=lambda _, gn=g: toggle_genre(gn)).props("no-caps unelevated dense").classes(
@@ -474,34 +572,34 @@ with map_section:
                 style_genre_btn(btn, g)
 
     with ui.row().classes("w-full items-center justify-between px-1"):
-        ui.label("2本指で拡大すると通路・番号を表示").classes("text-[11px] text-slate-400")
+        ui.label("2本指で拡大すると通路・番号を表示").classes("text-[11px] text-slate-400 ui-muted")
         ui.button("倍率リセット", on_click=lambda: ui.run_javascript("window.resetMapZoom && window.resetMapZoom();")).props(
             "dense flat no-caps"
-        ).classes("text-[11px] text-cyan-300")
+        ).classes("text-[11px] text-cyan-300 ui-accent")
 
     with ui.element("div").props('id="map-viewport"').classes(
-        "w-full overflow-hidden rounded-2xl border border-[#1e293b] bg-[#0b0e14] touch-none relative"
+        "w-full overflow-hidden rounded-2xl border border-[#1e293b] bg-[#0b0e14] touch-none relative ui-surface"
     ):
         with ui.element("div").props('id="map-stage"').style("transform-origin: 0 0; will-change: transform;"):
             map_view = ui.html(create_svg_map("1F"), sanitize=False).classes("w-full")
 
 # --- 準備中（未公開）会場用の案内カード ---
 upcoming_section = ui.card().classes(
-    "w-full bg-[#161d2b] border border-[#9b5de5]/50 rounded-2xl p-6 items-center text-center gap-3"
+    "w-full bg-[#161d2b] border border-[#9b5de5]/50 rounded-2xl p-6 items-center text-center gap-3 ui-surface"
 )
 with upcoming_section:
-    ui.icon("event_note", size="44px").classes("text-[#9b5de5]")
-    upcoming_title = ui.label("").classes("text-lg font-bold text-slate-100")
-    upcoming_date = ui.label("").classes("text-sm font-bold text-cyan-300")
+    ui.icon("event_note", size="44px").classes("text-[#9b5de5] ui-accent")
+    upcoming_title = ui.label("").classes("text-lg font-bold")
+    upcoming_date = ui.label("").classes("text-sm font-bold text-cyan-300 ui-accent")
     upcoming_desc = ui.label(
         "公式の会場配置図・ブース番号が公開され次第、マップを追加します。"
-    ).classes("text-xs text-slate-400 leading-relaxed")
+    ).classes("text-xs text-slate-400 leading-relaxed ui-muted")
     ui.button("京都11のマップに戻る", on_click=lambda: event_select.set_value("kyoto11")).props(
         "no-caps unelevated"
-    ).classes("rounded-full bg-[#00f5d4]/15 text-[#00f5d4] border border-[#00f5d4]/50 text-xs font-bold px-4 py-1.5 mt-2")
+    ).classes("rounded-full bg-[#00f5d4]/15 text-[#00f5d4] border border-[#00f5d4]/50 text-xs font-bold px-4 py-1.5 mt-2 ui-badge")
 
 def update_pin_badge():
-    pin_list_btn.set_text(f"★ ピン ({len(get_pinned_set())})")
+    pin_list_btn.set_text(f"★ {len(get_pinned_set())}")
 
 def switch_event(ev_key, is_init=False):
     current_event["key"] = ev_key
@@ -524,7 +622,6 @@ def switch_event(ev_key, is_init=False):
         upcoming_title.set_text(ev["name"])
         upcoming_date.set_text(f"開催日：{ev['date_str']}（{get_countdown_text(ev['date_obj'])}）")
 
-# 初期表示をセット（起動時はJSを呼ばない）
 switch_event("kyoto11", is_init=True)
 
 # --- 詳細カード（ボトムシート） ---
@@ -548,21 +645,21 @@ def fetch_circle_detail(name):
 
 detail_dialog = ui.dialog().props('position="bottom"')
 with detail_dialog, ui.card().classes(
-    "w-full max-w-md bg-[#161d2b] border-t border-x border-[#00f5d4]/50 rounded-t-3xl p-4 gap-2 safe-bottom-card"
+    "w-full max-w-md bg-[#161d2b] border-t border-x border-[#00f5d4]/50 rounded-t-3xl p-4 gap-2 safe-bottom-card ui-surface"
 ):
     with ui.row().classes("w-full items-start justify-between no-wrap gap-2"):
         with ui.column().classes("gap-1 flex-grow"):
-            detail_title = ui.label("").classes("text-base font-bold text-slate-100 leading-snug")
-            detail_genre = ui.label("").classes("text-xs px-3 py-0.5 rounded-full bg-[#ff2a85]/15 border border-[#ff2a85] text-[#ff7ab6] w-fit")
-        ui.button(icon="close", on_click=detail_dialog.close).props("flat round dense color=grey-4")
+            detail_title = ui.label("").classes("text-base font-bold leading-snug")
+            detail_genre = ui.label("").classes("text-xs px-3 py-0.5 rounded-full bg-[#ff2a85]/15 border border-[#ff2a85] text-[#ff7ab6] w-fit ui-badge")
+        ui.button(icon="close", on_click=detail_dialog.close).props("flat round dense")
 
     with ui.row().classes("w-full items-center justify-between no-wrap gap-3 pt-2"):
         with ui.row().classes("items-center gap-3 no-wrap"):
             detail_cover = ui.image("").classes("w-12 h-16 rounded-md object-cover bg-[#0b0e14] shrink-0")
             detail_cover.set_visibility(False)
             with ui.column().classes("gap-0"):
-                detail_work = ui.label("").classes("text-xs text-slate-200 font-medium")
-                detail_price = ui.label("").classes("text-xs text-slate-400")
+                detail_work = ui.label("").classes("text-xs font-medium")
+                detail_price = ui.label("").classes("text-xs text-slate-400 ui-muted")
         pin_btn = ui.button("☆ ピン止め", on_click=lambda: toggle_pin()).props("no-caps unelevated").classes(
             "rounded-full text-xs font-bold px-4 py-2 shrink-0"
         )
@@ -571,12 +668,19 @@ def refresh_pin_button():
     bid = selected_booth["id"]
     if not bid:
         return
+    is_ud = theme_state["mode"] == "ud"
     if bid in get_pinned_set():
         pin_btn.set_text("★ ピン止め中")
-        pin_btn.style("background: rgba(254, 228, 64, 0.20); color: #fee440; border: 1.5px solid #fee440;")
+        if is_ud:
+            pin_btn.style("background: #111827; color: #ffffff; border: 1.5px solid #111827;")
+        else:
+            pin_btn.style("background: #ffffff; color: #ff1744; border: 1.5px solid #ff1744;")
     else:
         pin_btn.set_text("☆ ピン止め")
-        pin_btn.style("background: #1e293b; color: #f8fafc; border: 1px solid #475569;")
+        if is_ud:
+            pin_btn.style("background: #f1f5f9; color: #0f172a; border: 1px solid #94a3b8;")
+        else:
+            pin_btn.style("background: #1e293b; color: #f8fafc; border: 1px solid #475569;")
 
 def toggle_pin():
     bid = selected_booth["id"]
@@ -630,10 +734,10 @@ ui.on("booth_click", lambda e: select_booth_by_id(e.args))
 
 # --- ★ ピン止め一覧ダイアログ ---
 pin_dialog = ui.dialog()
-with pin_dialog, ui.card().classes("w-full max-w-md bg-[#0b0e14] border border-[#fee440]/50 rounded-2xl p-4 gap-3"):
+with pin_dialog, ui.card().classes("w-full max-w-md bg-[#0b0e14] border border-[#ff1744]/60 rounded-2xl p-4 gap-3 ui-surface"):
     with ui.row().classes("w-full items-center justify-between"):
-        ui.label("★ ピン止めブース一覧").classes("text-base font-bold text-[#fee440]")
-        ui.button(icon="close", on_click=pin_dialog.close).props("flat round dense color=grey-4")
+        ui.label("★ ピン止めブース一覧").classes("text-base font-bold text-[#ff1744] ui-accent")
+        ui.button(icon="close", on_click=pin_dialog.close).props("flat round dense")
     pin_list_container = ui.column().classes("w-full gap-2 max-h-[65vh] overflow-auto")
 
 def jump_to_pinned(bid, fl):
@@ -646,197 +750,4 @@ def remove_from_pin_list(bid):
     get_pinned_set().discard(bid)
     update_pin_badge()
     refresh_pin_button()
-    map_view.set_content(create_svg_map(floor_toggle.value))
-    render_pin_list()
-
-def render_pin_list():
-    pin_list_container.clear()
-    pinned_ids = get_pinned_set()
-    with pin_list_container:
-        if not pinned_ids:
-            ui.label("まだピン止めしたブースはありません。").classes("text-xs text-slate-400 py-6 text-center w-full")
-            return
-        pinned_df = df[df["id"].isin(pinned_ids)].sort_values(["floor", "id"])
-        for _, row in pinned_df.iterrows():
-            bid, fl, name, genre = row["id"], row["floor"], row["name"], row["main_genre"]
-            with ui.row().classes("w-full items-center justify-between bg-[#161d2b] border border-[#2c3a54] rounded-xl px-3 py-2 no-wrap"):
-                with ui.column().classes("gap-0 cursor-pointer flex-grow").on("click", lambda _, b=bid, f=fl: jump_to_pinned(b, f)):
-                    ui.label(f"[{fl}] {bid}  {name}").classes("text-xs font-bold text-slate-100")
-                    ui.label(genre).classes("text-[10px] text-slate-400")
-                ui.button(icon="delete", on_click=lambda _, b=bid: remove_from_pin_list(b)).props("flat round dense size=sm color=red-4")
-
-def open_pin_dialog():
-    render_pin_list()
-    pin_dialog.open()
-
-# --- 画面右下の案内キャラ＆吹き出し（ドラッグ移動対応） ---
-chara_lines = [
-    "気になるブース、★でピン止めしよ♪",
-    "上のメニューから全国の開催日も見れるよ！",
-    "2本指で地図を広げると番号が出るよっ",
-    "邪魔だったら指で隅っこに動かしてね〜",
-]
-line_idx = {"i": 0}
-
-def on_chara_tap():
-    line_idx["i"] = (line_idx["i"] + 1) % len(chara_lines)
-    chara_speech.set_text(chara_lines[line_idx["i"]])
-
-with ui.column().props('id="chara-dock"').classes(
-    "fixed bottom-3 right-3 z-50 items-end gap-1 pointer-events-none"
-):
-    chara_speech = ui.label(chara_lines[0]).classes(
-        "bg-[#161d2b]/95 border border-[#00f5d4]/60 text-slate-100 text-xs "
-        "px-3 py-1.5 rounded-2xl rounded-br-sm shadow-lg max-w-[180px]"
-    )
-    chara_img = ui.image("chara.png").props('id="chara-img"').on("click", on_chara_tap).classes(
-        "w-24 h-24 object-contain chara-float pointer-events-auto drop-shadow-lg touch-none select-none"
-    )
-
-ui.add_body_html('''
-<script>
-(() => {
-  const initMapZoom = () => {
-    const vp = document.getElementById("map-viewport");
-    const stage = document.getElementById("map-stage");
-    if (!vp || !stage || vp.dataset.zoomBound) return;
-    vp.dataset.zoomBound = "1";
-
-    let scale = 1, tx = 0, ty = 0;
-    let pointers = new Map();
-    let startDist = 0, startScale = 1, startMid = {x: 0, y: 0}, startTx = 0, startTy = 0;
-    let moved = false, dragStart = {x: 0, y: 0};
-
-    const clamp = () => {
-      const w = vp.clientWidth, h = vp.clientHeight;
-      tx = Math.max(Math.min(0, w - w * scale), Math.min(0, tx));
-      ty = Math.max(Math.min(0, h - h * scale), Math.min(0, ty));
-    };
-
-    const apply = () => {
-      clamp();
-      stage.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`;
-      vp.classList.toggle("zoom-mid", scale >= 1.6);
-      vp.classList.toggle("zoom-high", scale >= 2.2);
-    };
-
-    window.resetMapZoom = () => { scale = 1; tx = 0; ty = 0; apply(); };
-
-    const getDist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-    const getMid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
-
-    vp.addEventListener("pointerdown", (e) => {
-      vp.setPointerCapture(e.pointerId);
-      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (pointers.size === 1) {
-        moved = false;
-        dragStart = { x: e.clientX, y: e.clientY };
-        startTx = tx; startTy = ty;
-      } else if (pointers.size === 2) {
-        moved = true;
-        const pts = [...pointers.values()];
-        startDist = getDist(pts[0], pts[1]);
-        startScale = scale;
-        const rect = vp.getBoundingClientRect();
-        const mid = getMid(pts[0], pts[1]);
-        startMid = { x: mid.x - rect.left, y: mid.y - rect.top };
-        startTx = tx; startTy = ty;
-      }
-    });
-
-    vp.addEventListener("pointermove", (e) => {
-      if (!pointers.has(e.pointerId)) return;
-      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (pointers.size === 1 && scale > 1) {
-        const dx = e.clientX - dragStart.x, dy = e.clientY - dragStart.y;
-        if (Math.hypot(dx, dy) > 6) moved = true;
-        tx = startTx + dx; ty = startTy + dy;
-        apply();
-      } else if (pointers.size === 2) {
-        const pts = [...pointers.values()];
-        const dist = getDist(pts[0], pts[1]);
-        if (startDist > 0) {
-          const newScale = Math.max(1, Math.min(4.0, startScale * (dist / startDist)));
-          const ratio = newScale / startScale;
-          tx = startMid.x - (startMid.x - startTx) * ratio;
-          ty = startMid.y - (startMid.y - startTy) * ratio;
-          scale = newScale;
-          apply();
-        }
-      }
-    });
-
-    const onUp = (e) => {
-      if (pointers.size === 1 && !moved) {
-        const el = document.elementFromPoint(e.clientX, e.clientY);
-        const rect = el && el.closest(".booth-rect");
-        if (rect && rect.dataset.bid) emitEvent("booth_click", rect.dataset.bid);
-      }
-      pointers.delete(e.pointerId);
-      if (pointers.size === 1) {
-        const p = [...pointers.values()][0];
-        dragStart = { x: p.x, y: p.y };
-        startTx = tx; startTy = ty;
-      }
-    };
-    vp.addEventListener("pointerup", onUp);
-    vp.addEventListener("pointercancel", onUp);
-
-    vp.addEventListener("wheel", (e) => {
-      e.preventDefault();
-      const rect = vp.getBoundingClientRect();
-      const mx = e.clientX - rect.left, my = e.clientY - rect.top;
-      const newScale = Math.max(1, Math.min(4.0, scale * (e.deltaY < 0 ? 1.15 : 0.87)));
-      const ratio = newScale / scale;
-      tx = mx - (mx - tx) * ratio;
-      ty = my - (my - ty) * ratio;
-      scale = newScale;
-      apply();
-    }, { passive: false });
-  };
-
-  const initDrag = () => {
-    const dock = document.getElementById("chara-dock");
-    const img = document.getElementById("chara-img");
-    if (!dock || !img || img.dataset.dragBound) return;
-    img.dataset.dragBound = "1";
-    let dragging = false, moved = false, suppressClick = false;
-    let startX = 0, startY = 0, origLeft = 0, origTop = 0, dockW = 0, dockH = 0;
-
-    img.addEventListener("pointerdown", (e) => {
-      const rect = dock.getBoundingClientRect();
-      dragging = true; moved = false;
-      startX = e.clientX; startY = e.clientY;
-      origLeft = rect.left; origTop = rect.top;
-      dockW = rect.width; dockH = rect.height;
-      img.setPointerCapture(e.pointerId);
-    });
-    img.addEventListener("pointermove", (e) => {
-      if (!dragging) return;
-      const dx = e.clientX - startX, dy = e.clientY - startY;
-      if (Math.hypot(dx, dy) > 8) moved = true;
-      if (!moved) return;
-      dock.style.left = Math.max(8, Math.min(window.innerWidth - dockW - 8, origLeft + dx)) + "px";
-      dock.style.top = Math.max(8, Math.min(window.innerHeight - dockH - 8, origTop + dy)) + "px";
-      dock.style.right = "auto"; dock.style.bottom = "auto";
-    });
-    const endDrag = () => {
-      if (!dragging) return;
-      dragging = false;
-      if (moved) { suppressClick = true; setTimeout(() => { suppressClick = false; }, 150); }
-    };
-    img.addEventListener("pointerup", endDrag);
-    img.addEventListener("pointercancel", endDrag);
-    img.addEventListener("click", (e) => {
-      if (suppressClick) { e.stopImmediatePropagation(); e.preventDefault(); }
-    }, true);
-  };
-
-  setTimeout(() => { initMapZoom(); initDrag(); }, 300);
-  const obs = new MutationObserver(() => { initMapZoom(); initDrag(); });
-  obs.observe(document.body, { childList: true, subtree: true });
-})();
-</script>
-''')
-
-ui.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8000)), reload=False, show=False)
+    map_view.
