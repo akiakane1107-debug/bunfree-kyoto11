@@ -289,6 +289,7 @@ def load_kyoto_booths(filepath="kyoto_raw.txt"):
     loaded_df["main_genre"] = loaded_df["genre"].str.split("|").str[0]
     return loaded_df
 
+
 df = load_kyoto_booths()
 all_genres = list(dict.fromkeys(df["main_genre"].dropna().tolist()))
 active_genres = set(all_genres)
@@ -441,6 +442,7 @@ event_options = {
     for k, v in EVENTS.items()
 }
 
+
 def toggle_theme():
     if theme_state["mode"] == "dark":
         theme_state["mode"] = "ud"
@@ -457,6 +459,7 @@ def toggle_theme():
     refresh_pin_button()
     if EVENTS[current_event["key"]]["status"] == "open":
         map_view.set_content(create_svg_map(floor_toggle.value))
+
 
 with ui.row().classes("w-full items-center justify-between gap-1.5 pt-1 no-wrap"):
     event_select = ui.select(
@@ -557,7 +560,7 @@ with map_section:
             style_genre_btn(b, g)
         map_view.set_content(create_svg_map(floor_toggle.value))
 
-    with ui.expansion("ジャンル色フィルター（タップでON/OFF）", icon="palette").classes(
+    with ui.expansion("ジャンルごと色分けフィルター", icon="palette").classes(
         "w-full bg-[#161d2b] border border-[#2c3a54] rounded-2xl text-xs text-slate-200 ui-surface"
     ).props("dense"):
         with ui.row().classes("w-full gap-1.5 pb-2"):
@@ -598,8 +601,10 @@ with upcoming_section:
         "no-caps unelevated"
     ).classes("rounded-full bg-[#00f5d4]/15 text-[#00f5d4] border border-[#00f5d4]/50 text-xs font-bold px-4 py-1.5 mt-2 ui-badge")
 
+
 def update_pin_badge():
     pin_list_btn.set_text(f"★ {len(get_pinned_set())}")
+
 
 def switch_event(ev_key, is_init=False):
     current_event["key"] = ev_key
@@ -622,11 +627,13 @@ def switch_event(ev_key, is_init=False):
         upcoming_title.set_text(ev["name"])
         upcoming_date.set_text(f"開催日：{ev['date_str']}（{get_countdown_text(ev['date_obj'])}）")
 
+
 switch_event("kyoto11", is_init=True)
 
 # --- 詳細カード（ボトムシート） ---
 detail_cache = {}
 selected_booth = {"id": None, "name": "", "genre": ""}
+
 
 def fetch_circle_detail(name):
     ev = current_event["key"]
@@ -642,6 +649,7 @@ def fetch_circle_detail(name):
         return results
     except Exception:
         return []
+
 
 detail_dialog = ui.dialog().props('position="bottom"')
 with detail_dialog, ui.card().classes(
@@ -664,6 +672,7 @@ with detail_dialog, ui.card().classes(
             "rounded-full text-xs font-bold px-4 py-2 shrink-0"
         )
 
+
 def refresh_pin_button():
     bid = selected_booth["id"]
     if not bid:
@@ -682,6 +691,7 @@ def refresh_pin_button():
         else:
             pin_btn.style("background: #1e293b; color: #f8fafc; border: 1px solid #475569;")
 
+
 def toggle_pin():
     bid = selected_booth["id"]
     if not bid:
@@ -699,6 +709,7 @@ def toggle_pin():
     update_pin_badge()
     refresh_pin_button()
     map_view.set_content(create_svg_map(floor_toggle.value))
+
 
 def select_booth_by_id(bid):
     hit = df[df["id"] == bid]
@@ -730,6 +741,7 @@ def select_booth_by_id(bid):
         detail_work.set_text("（作品情報の登録なし）")
         detail_price.set_text("")
 
+
 ui.on("booth_click", lambda e: select_booth_by_id(e.args))
 
 # --- ★ ピン止め一覧ダイアログ ---
@@ -740,14 +752,216 @@ with pin_dialog, ui.card().classes("w-full max-w-md bg-[#0b0e14] border border-[
         ui.button(icon="close", on_click=pin_dialog.close).props("flat round dense")
     pin_list_container = ui.column().classes("w-full gap-2 max-h-[65vh] overflow-auto")
 
+
 def jump_to_pinned(bid, fl):
     pin_dialog.close()
     if floor_toggle.value != fl:
         floor_toggle.value = fl
     select_booth_by_id(bid)
 
+
 def remove_from_pin_list(bid):
     get_pinned_set().discard(bid)
     update_pin_badge()
     refresh_pin_button()
-    map_view.
+    map_view.set_content(create_svg_map(floor_toggle.value))
+    render_pin_list()
+
+
+def render_pin_list():
+    pin_list_container.clear()
+    pinned_ids = get_pinned_set()
+    with pin_list_container:
+        if not pinned_ids:
+            ui.label("まだピン止めしたブースはありません。").classes("text-xs text-slate-400 py-6 text-center w-full ui-muted")
+            return
+        pinned_df = df[df["id"].isin(pinned_ids)].sort_values(["floor", "id"])
+        for _, row in pinned_df.iterrows():
+            bid, fl, name, genre = row["id"], row["floor"], row["name"], row["main_genre"]
+            with ui.row().classes("w-full items-center justify-between bg-[#161d2b] border border-[#2c3a54] rounded-xl px-3 py-2 no-wrap ui-surface"):
+                with ui.column().classes("gap-0 cursor-pointer flex-grow").on("click", lambda _, b=bid, f=fl: jump_to_pinned(b, f)):
+                    ui.label(f"[{fl}] {bid}  {name}").classes("text-xs font-bold")
+                    ui.label(genre).classes("text-[10px] text-slate-400 ui-muted")
+                ui.button(icon="delete", on_click=lambda _, b=bid: remove_from_pin_list(b)).props("flat round dense size=sm color=red-4")
+
+
+def open_pin_dialog():
+    render_pin_list()
+    pin_dialog.open()
+
+
+# --- 画面右下の案内キャラ＆吹き出し（ドラッグ移動対応） ---
+chara_lines = [
+    "気になるブース、★でピン止めしよ♪",
+    "右上のボタンでダークモードと通常モードの配色変えられるよ！",
+    "2本指で地図を広げると番号が出るよっ",
+    "邪魔だったら指で隅っこに動かしてね〜",
+    "待ってる間にシミュレーションしとこ！",
+    "え？もしかして迷子になった……？"
+]
+line_idx = {"i": 0}
+
+
+def on_chara_tap():
+    line_idx["i"] = (line_idx["i"] + 1) % len(chara_lines)
+    chara_speech.set_text(chara_lines[line_idx["i"]])
+
+
+with ui.column().props('id="chara-dock"').classes(
+    "fixed bottom-3 right-3 z-50 items-end gap-1 pointer-events-none"
+):
+    chara_speech = ui.label(chara_lines[0]).classes(
+        "bg-[#161d2b]/95 border border-[#00f5d4]/60 text-slate-100 text-xs "
+        "px-3 py-1.5 rounded-2xl rounded-br-sm shadow-lg max-w-[180px] ui-surface"
+    )
+    chara_img = ui.image("chara.png").props('id="chara-img"').on("click", on_chara_tap).classes(
+        "w-24 h-24 object-contain chara-float pointer-events-auto drop-shadow-lg touch-none select-none"
+    )
+
+ui.add_body_html('''
+<script>
+(() => {
+  const initMapZoom = () => {
+    const vp = document.getElementById("map-viewport");
+    const stage = document.getElementById("map-stage");
+    if (!vp || !stage || vp.dataset.zoomBound) return;
+    vp.dataset.zoomBound = "1";
+
+    let scale = 1, tx = 0, ty = 0;
+    let pointers = new Map();
+    let startDist = 0, startScale = 1, startMid = {x: 0, y: 0}, startTx = 0, startTy = 0;
+    let moved = false, dragStart = {x: 0, y: 0};
+
+    const clamp = () => {
+      const w = vp.clientWidth, h = vp.clientHeight;
+      tx = Math.max(Math.min(0, w - w * scale), Math.min(0, tx));
+      ty = Math.max(Math.min(0, h - h * scale), Math.min(0, ty));
+    };
+
+    const apply = () => {
+      clamp();
+      stage.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`;
+      vp.classList.toggle("zoom-mid", scale >= 1.6);
+      vp.classList.toggle("zoom-high", scale >= 2.2);
+    };
+
+    window.resetMapZoom = () => { scale = 1; tx = 0; ty = 0; apply(); };
+
+    const getDist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    const getMid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+
+    vp.addEventListener("pointerdown", (e) => {
+      vp.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 1) {
+        moved = false;
+        dragStart = { x: e.clientX, y: e.clientY };
+        startTx = tx; startTy = ty;
+      } else if (pointers.size === 2) {
+        moved = true;
+        const pts = [...pointers.values()];
+        startDist = getDist(pts[0], pts[1]);
+        startScale = scale;
+        const rect = vp.getBoundingClientRect();
+        const mid = getMid(pts[0], pts[1]);
+        startMid = { x: mid.x - rect.left, y: mid.y - rect.top };
+        startTx = tx; startTy = ty;
+      }
+    });
+
+    vp.addEventListener("pointermove", (e) => {
+      if (!pointers.has(e.pointerId)) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 1 && scale > 1) {
+        const dx = e.clientX - dragStart.x, dy = e.clientY - dragStart.y;
+        if (Math.hypot(dx, dy) > 6) moved = true;
+        tx = startTx + dx; ty = startTy + dy;
+        apply();
+      } else if (pointers.size === 2) {
+        const pts = [...pointers.values()];
+        const dist = getDist(pts[0], pts[1]);
+        if (startDist > 0) {
+          const newScale = Math.max(1, Math.min(4.0, startScale * (dist / startDist)));
+          const ratio = newScale / startScale;
+          tx = startMid.x - (startMid.x - startTx) * ratio;
+          ty = startMid.y - (startMid.y - startTy) * ratio;
+          scale = newScale;
+          apply();
+        }
+      }
+    });
+
+    const onUp = (e) => {
+      if (pointers.size === 1 && !moved) {
+        const el = document.elementFromPoint(e.clientX, e.clientY);
+        const rect = el && el.closest(".booth-rect");
+        if (rect && rect.dataset.bid) emitEvent("booth_click", rect.dataset.bid);
+      }
+      pointers.delete(e.pointerId);
+      if (pointers.size === 1) {
+        const p = [...pointers.values()][0];
+        dragStart = { x: p.x, y: p.y };
+        startTx = tx; startTy = ty;
+      }
+    };
+    vp.addEventListener("pointerup", onUp);
+    vp.addEventListener("pointercancel", onUp);
+
+    vp.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const rect = vp.getBoundingClientRect();
+      const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+      const newScale = Math.max(1, Math.min(4.0, scale * (e.deltaY < 0 ? 1.15 : 0.87)));
+      const ratio = newScale / scale;
+      tx = mx - (mx - tx) * ratio;
+      ty = my - (my - ty) * ratio;
+      scale = newScale;
+      apply();
+    }, { passive: false });
+  };
+
+  const initDrag = () => {
+    const dock = document.getElementById("chara-dock");
+    const img = document.getElementById("chara-img");
+    if (!dock || !img || img.dataset.dragBound) return;
+    img.dataset.dragBound = "1";
+    let dragging = false, moved = false, suppressClick = false;
+    let startX = 0, startY = 0, origLeft = 0, origTop = 0, dockW = 0, dockH = 0;
+
+    img.addEventListener("pointerdown", (e) => {
+      const rect = dock.getBoundingClientRect();
+      dragging = true; moved = false;
+      startX = e.clientX; startY = e.clientY;
+      origLeft = rect.left; origTop = rect.top;
+      dockW = rect.width; dockH = rect.height;
+      img.setPointerCapture(e.pointerId);
+    });
+    img.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      const dx = e.clientX - startX, dy = e.clientY - startY;
+      if (Math.hypot(dx, dy) > 8) moved = true;
+      if (!moved) return;
+      dock.style.left = Math.max(8, Math.min(window.innerWidth - dockW - 8, origLeft + dx)) + "px";
+      dock.style.top = Math.max(8, Math.min(window.innerHeight - dockH - 8, origTop + dy)) + "px";
+      dock.style.right = "auto"; dock.style.bottom = "auto";
+    });
+    const endDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      if (moved) { suppressClick = true; setTimeout(() => { suppressClick = false; }, 150); }
+    };
+    img.addEventListener("pointerup", endDrag);
+    img.addEventListener("pointercancel", endDrag);
+    img.addEventListener("click", (e) => {
+      if (suppressClick) { e.stopImmediatePropagation(); e.preventDefault(); }
+    }, true);
+  };
+
+  setTimeout(() => { initMapZoom(); initDrag(); }, 300);
+  const obs = new MutationObserver(() => { initMapZoom(); initDrag(); });
+  obs.observe(document.body, { childList: true, subtree: true });
+})();
+</script>
+''')
+
+ui.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8000)), reload=False, show=False)
