@@ -418,6 +418,22 @@ body { background-color: #0b0e14; color: #f1f5f9; transition: background-color 0
 #map-viewport.zoom-high .lod-booth { opacity: 1; }
 .safe-bottom-card { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)) !important; }
 
+/* テーマ切替アイコンボタン（太陽／月） */
+.theme-toggle-btn {
+    background-color: #161d2b !important;
+    color: #fee440 !important;
+    border: 1.5px solid #3b4c6b !important;
+}
+.theme-toggle-btn .q-icon { color: #fee440 !important; }
+
+/* ピン一覧ボタン（ダーク時：白地＋赤文字＆赤枠で白飛び防止） */
+.pin-top-btn {
+    background-color: #ffffff !important;
+    color: #ff1744 !important;
+    border: 1.5px solid #ff1744 !important;
+}
+.pin-top-btn .q-btn__content { color: #ff1744 !important; }
+
 /* UDライトモード一括上書き */
 body.ud-light { background-color: #f8fafc !important; color: #0f172a !important; }
 body.ud-light .ui-surface { background-color: #ffffff !important; border-color: #cbd5e1 !important; color: #0f172a !important; }
@@ -432,11 +448,22 @@ body.ud-light .neon-toggle .q-btn[aria-pressed="true"] {
 }
 body.ud-light .q-field__native, body.ud-light .q-field__input, body.ud-light .q-field__marginal { color: #0f172a !important; }
 body.ud-light .q-field--outlined .q-field__control:before { border-color: #94a3b8 !important; }
-body.ud-light .pin-top-btn { background: #111827 !important; color: #ffffff !important; border-color: #111827 !important; }
+body.ud-light .theme-toggle-btn {
+    background-color: #ffffff !important;
+    color: #1e293b !important;
+    border: 1.5px solid #94a3b8 !important;
+}
+body.ud-light .theme-toggle-btn .q-icon { color: #1e293b !important; }
+body.ud-light .pin-top-btn {
+    background-color: #111827 !important;
+    color: #ffffff !important;
+    border: 1.5px solid #111827 !important;
+}
+body.ud-light .pin-top-btn .q-btn__content { color: #ffffff !important; }
 </style>
 ''')
 
-# トップ：会場切替プルダウン ＋ テーマ切替 ＋ ★ピン一覧
+# トップ：会場切替プルダウン ＋ テーマ切替アイコン ＋ ★ピン一覧
 event_options = {
     k: f"{v['name']}（{'公開中' if v['status'] == 'open' else '準備中'}）"
     for k, v in EVENTS.items()
@@ -448,12 +475,13 @@ def toggle_theme():
         theme_state["mode"] = "ud"
         dark_mode.disable()
         ui.run_javascript('document.body.classList.add("ud-light");')
-        theme_btn.set_text("🌙 ダーク")
+        theme_btn.props("icon=dark_mode")
     else:
         theme_state["mode"] = "dark"
         dark_mode.enable()
         ui.run_javascript('document.body.classList.remove("ud-light");')
-        theme_btn.set_text("☀️ UD")
+        theme_btn.props("icon=light_mode")
+    theme_btn.update()
     for g, b in genre_buttons.items():
         style_genre_btn(b, g)
     refresh_pin_button()
@@ -467,11 +495,11 @@ with ui.row().classes("w-full items-center justify-between gap-1.5 pt-1 no-wrap"
         value="kyoto11",
         on_change=lambda e: switch_event(e.value),
     ).props("dense outlined options-dense").classes("flex-grow text-sm font-bold")
-    theme_btn = ui.button("☀️ UD", on_click=toggle_theme).props("no-caps unelevated").classes(
-        "rounded-full text-xs font-bold px-2.5 py-1.5 bg-[#161d2b] text-slate-200 border border-[#3b4c6b] shrink-0 ui-surface"
+    theme_btn = ui.button(icon="light_mode", on_click=toggle_theme, color=None).props("round unelevated dense").classes(
+        "w-9 h-9 shrink-0 theme-toggle-btn"
     )
-    pin_list_btn = ui.button("★ 0", on_click=lambda: open_pin_dialog()).props("no-caps unelevated").classes(
-        "rounded-full text-xs font-bold px-3 py-1.5 bg-white text-[#ff1744] border border-[#ff1744] shrink-0 pin-top-btn"
+    pin_list_btn = ui.button("★ 0", on_click=lambda: open_pin_dialog(), color=None).props("no-caps unelevated").classes(
+        "rounded-full text-xs font-bold px-3 py-1.5 shrink-0 pin-top-btn"
     )
 
 # 開催日時・会場名・カウントダウンバナー
@@ -560,7 +588,7 @@ with map_section:
             style_genre_btn(b, g)
         map_view.set_content(create_svg_map(floor_toggle.value))
 
-    with ui.expansion("ジャンルごと色分けフィルター", icon="palette").classes(
+    with ui.expansion("ジャンルの色を揃えるフィルター", icon="palette").classes(
         "w-full bg-[#161d2b] border border-[#2c3a54] rounded-2xl text-xs text-slate-200 ui-surface"
     ).props("dense"):
         with ui.row().classes("w-full gap-1.5 pb-2"):
@@ -568,17 +596,11 @@ with map_section:
             ui.button("すべてOFF", on_click=lambda: set_all_genres(False)).props("flat dense no-caps size=sm").classes("text-slate-400 ui-muted")
         with ui.row().classes("w-full flex-wrap gap-1.5 pb-1"):
             for g in all_genres:
-                btn = ui.button(f"● {g}", on_click=lambda _, gn=g: toggle_genre(gn)).props("no-caps unelevated dense").classes(
+                btn = ui.button(f"● {g}", on_click=lambda _, gn=g: toggle_genre(gn), color=None).props("no-caps unelevated dense").classes(
                     "rounded-full text-[11px] px-2.5 py-0.5"
                 )
                 genre_buttons[g] = btn
                 style_genre_btn(btn, g)
-
-    with ui.row().classes("w-full items-center justify-between px-1"):
-        ui.label("2本指で拡大すると通路・番号を表示").classes("text-[11px] text-slate-400 ui-muted")
-        ui.button("倍率リセット", on_click=lambda: ui.run_javascript("window.resetMapZoom && window.resetMapZoom();")).props(
-            "dense flat no-caps"
-        ).classes("text-[11px] text-cyan-300 ui-accent")
 
     with ui.element("div").props('id="map-viewport"').classes(
         "w-full overflow-hidden rounded-2xl border border-[#1e293b] bg-[#0b0e14] touch-none relative ui-surface"
@@ -597,7 +619,7 @@ with upcoming_section:
     upcoming_desc = ui.label(
         "公式の会場配置図・ブース番号が公開され次第、マップを追加します。"
     ).classes("text-xs text-slate-400 leading-relaxed ui-muted")
-    ui.button("京都11のマップに戻る", on_click=lambda: event_select.set_value("kyoto11")).props(
+    ui.button("京都11のマップに戻る", on_click=lambda: event_select.set_value("kyoto11"), color=None).props(
         "no-caps unelevated"
     ).classes("rounded-full bg-[#00f5d4]/15 text-[#00f5d4] border border-[#00f5d4]/50 text-xs font-bold px-4 py-1.5 mt-2 ui-badge")
 
@@ -668,7 +690,7 @@ with detail_dialog, ui.card().classes(
             with ui.column().classes("gap-0"):
                 detail_work = ui.label("").classes("text-xs font-medium")
                 detail_price = ui.label("").classes("text-xs text-slate-400 ui-muted")
-        pin_btn = ui.button("☆ ピン止め", on_click=lambda: toggle_pin()).props("no-caps unelevated").classes(
+        pin_btn = ui.button("☆ ピン止め", on_click=lambda: toggle_pin(), color=None).props("no-caps unelevated").classes(
             "rounded-full text-xs font-bold px-4 py-2 shrink-0"
         )
 
@@ -681,15 +703,15 @@ def refresh_pin_button():
     if bid in get_pinned_set():
         pin_btn.set_text("★ ピン止め中")
         if is_ud:
-            pin_btn.style("background: #111827; color: #ffffff; border: 1.5px solid #111827;")
+            pin_btn.style("background: #111827 !important; color: #ffffff !important; border: 1.5px solid #111827 !important;")
         else:
-            pin_btn.style("background: #ffffff; color: #ff1744; border: 1.5px solid #ff1744;")
+            pin_btn.style("background: #ffffff !important; color: #ff1744 !important; border: 1.5px solid #ff1744 !important;")
     else:
         pin_btn.set_text("☆ ピン止め")
         if is_ud:
-            pin_btn.style("background: #f1f5f9; color: #0f172a; border: 1px solid #94a3b8;")
+            pin_btn.style("background: #f1f5f9 !important; color: #0f172a !important; border: 1px solid #94a3b8 !important;")
         else:
-            pin_btn.style("background: #1e293b; color: #f8fafc; border: 1px solid #475569;")
+            pin_btn.style("background: #1e293b !important; color: #f8fafc !important; border: 1px solid #475569 !important;")
 
 
 def toggle_pin():
@@ -793,11 +815,9 @@ def open_pin_dialog():
 # --- 画面右下の案内キャラ＆吹き出し（ドラッグ移動対応） ---
 chara_lines = [
     "気になるブース、★でピン止めしよ♪",
-    "右上のボタンでダークモードと通常モードの配色変えられるよ！",
+    "右上のボタンでUDライト配色に変えられるよ！",
     "2本指で地図を広げると番号が出るよっ",
     "邪魔だったら指で隅っこに動かしてね〜",
-    "待ってる間にシミュレーションしとこ！",
-    "え？もしかして迷子になった……？"
 ]
 line_idx = {"i": 0}
 
